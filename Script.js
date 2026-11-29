@@ -1,61 +1,75 @@
-/**
- * Clash Verge (Mihomo/Meta) 终极优化脚本
- * 深度复刻小火箭物理隔离逻辑 + 万兆吞吐性能对齐   IPV6 DNS:IPV6  dns-reject-aaaa  "IP-CIDR6,::/0,REJECT,no-resolve",  ipv6关键设置 跟随机场
- */
-
 function main(config) {
-  // --- 1. 基础性能优化与GEODATA自动更新 ---
-  config["mode"] = "rule";           // 设为规则模式：所有的分流逻辑在此生效
-  config["ipv6"] = true;           // ***开启关闭内核的 IPv6 栈支持，允许 Clash 接管并代理系统的 IPv6 流量
-  config["allow-lan"] = true;       // 建议补充，确保手机能连
-  config["udp"] = true;             // 核心开关：开启内核级 UDP 转发支持
-  config["log-level"] = "warning";   // 仅记录警告：减少 I/O 占用，保护你的 SSD 寿命
-  config["unified-delay"] = true;    // 统一延迟计算：让不同协议的节点延迟更具可比性
-  config["tcp-concurrent"] = true;   // TCP 并发连接：利用 24 核处理器优势，谁快用谁
-  config["tcp-fast-open"] = true;    // 开启 TFO：减去 TCP 握手的一个 RTT，网页秒开的关键
-  config["find-process-mode"] = "strict"; // 严格进程匹配：确保 Windows 进程分流精准无误
-      // Geo相关设置
-  config["geo-auto-update"] = true;     // 开启自动更新
-  config["geo-update-interval"] = 24;   // 每 24 小时更新一次
-  config["geodata-mode"] = true;        // 开启高性能 V2Ray 资源格式支持
-  config["geodata-loader"] = "standard";
-      // 核心优化：记忆你的节点选择，重启不复位
+  // --- 1. 基础配置 ---
+  config["mode"] = "rule";                // 规则模式
+  config["ipv6"] = true;                  // IPv6 支持
+  config["allow-lan"] = true;             // 允许局域网
+  config["udp"] = true;                   // UDP 转发支持
+  config["log-level"] = "warning";        // 仅记录警告
+  config["unified-delay"] = true;         // 统一延迟
+  config["tcp-concurrent"] = true;        // TCP 并发连接
+  config["tcp-fast-open"] = true;         // 开启 TFO
+  config["inbound-tfo"] = true;           // 入站 TCP Fast Open
+  config["inbound-mptcp"] = true;         // 入站 Multipath TCP
+  config["find-process-mode"] = "strict"; // 严格进程匹配
+      // Profile 相关设置
   config["profile"] = { 
-    "store-selected": true,
-    "store-fake-ip": true 
+    ...(config["profile"] || {}),         // 继承 YAML 中的 Profile 设置
+    "store-selected": true,               // 记住策略组中手动选择的节点或策略
+    "store-fake-ip": true                 // 持久化 Fake-IP 与域名的映射
   };
+      // Geo 相关设置
+  config["geodata-mode"] = true;          // Geodata 模式
+  config["geo-auto-update"] = true;       // 自动更新
+  config["geo-update-interval"] = 24;     // 24小时更新一次
+  config["geodata-loader"] = "standard";
+  config["geox-url"] = {
+    "geoip": "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat",
+    "geosite": "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat",
+    "mmdb": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb",
+    "asn": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb"
+  };  
 
-    // --- 2. TUN 模式 ---
+  // --- 2. TUN ---
   config["tun"] = {
-    ...(config["tun"] || {}), // 继承 YAML 中的 MTU 和网卡名设置
-    "enable": true,      // 强制开启 TUN 模式：接管系统级流量
-    "stack": "mixed",    // 使用system gvisor mixed
-    "auto-route": true,             // 自动设置路由：无需手动修改系统网关
-    "auto-detect-interface": true,  // 自动识别网卡：防止网卡变动导致断网
-    "dns-hijack": ["any:53"],       // 劫持所有 53 端口：将所有 DNS 请求拽回 Clash
-    "mtu": 1500, // 尝试开启巨型帧支持（需物理链路支持），若断网请改回 1500
-    "endpoint-independent-nat": true, // 游戏优化：实现全锥形(Full-cone) NAT 效果，提升联机稳定性
-    "udp-timeout": 300,             // UDP 超时设为 300s：防止 游戏或语音断连
-    "strict-route": true,            // 严格路由逻辑：防止流量绕过 TUN（物理隔离关键）
+    ...(config["tun"] || {}),                 // 继承 YAML 中的 MTU 和网卡名设置
+    "enable": true,                           // 开启 TUN 模式
+    "stack": "mixed",                         // 使用 system gvisor mixed mips
+    "auto-route": true,                       // 自动设置路由
+    "auto-detect-interface": true,            // 自动识别网卡
+    "auto-redirect": true,                    // 通过 nftables 规则来拦截重定向流量，仅支持 Linux
+    "gso": true,                              // 启用通用分段卸载，仅支持 Linux
+    "gso-max-size": 65536,                    // 数据块的最大长度，仅支持 Linux
+    "dns-hijack": ["any:53", "tcp://any:53"], // 劫持 UDP 和 TCP 的 53 端口 DNS
+    "mtu": 1500,                              // mtu 设置，通用1500
+    "endpoint-independent-nat": true,         // 全锥形 NAT 
+    "udp-timeout": 300,                       // UDP 超时300s
+    "strict-route": true,                     // 路由逻辑
   };
 
-     // --- 3. 流量嗅探 ---
-  config["sniffer"] = { //sniff是Mihomo 标准方案首选 sniffing向下兼容方案 sniffer客户端封装命名
-    "enable": true,                   // 开启嗅探：解决 Fake-IP 模式下域名丢失问题
-    "force": false,                  // 不强制嗅探：避免干扰特殊的非标私有协议
+  // --- 3. 流量嗅探 ---
+  config["sniffer"] = { 
+    ...(config["sniffer"] || {}),         // 继承 YAML 中的嗅探设置
+    "enable": true,                       // 开启嗅探
+    "force-dns-mapping": true,            // 对 redir-host 类型识别的流量进行强制嗅探
+    "parse-pure-ip": true,                // 尝试嗅探未获取到域名的流量
+    "override-destination": true,         // 将嗅探到的域名作为实际连接目标
     "sniff": {
-      "TLS": { "ports": [443, 8443, 2083, 2087, 2096] }, // 识别 HTTPS 流量，提取真实域名
-      "HTTP": { "ports": [80, "8080-8880"], "override-destination": true }, // 识别 HTTP 流量
-      "QUIC": { "ports": [443, 8443] } // 核心：让 YouTube 等 QUIC 流量准确命中代理规则
+      "TLS": { "ports": [443, 8443, 2083, 2087, 2096] },  // 识别 HTTPS 流量
+      "HTTP": { "ports": [80, "8080-8880"] },             // 识别 HTTP 流量
+      "QUIC": { "ports": [443, 8443] }                    // 识别 QUIC 流量
     }
   };
-     // --- 4. DNS 物理隔离 ---
+
+  // --- 4. DNS ---
   config["dns"] = {
-    ...(config["dns"] || {}), // 继承原生 YAML 中的所有 DNS 配置（如 listen, enhanced-mode 等）
-    "fake-ip-persist": true                   // 确保即便重启，之前的 Fake-IP 映射依然有效，秒连网络
+    ...(config["dns"] || {}), // 继承 YAML 中的 DNS 设置
+    "cache-algorithm": "arc", // 自适应替换缓存
+    "cache-max-size": 8192,   // DNS 缓存条目数
+    "use-hosts": true,        // 使用配置中的 hosts
+    "use-system-hosts": true  // 使用系统 hosts
   };
 
-  // --- 5. 策略组定义 ---
+  // --- 5. 策略组 ---
   config["proxy-groups"] = [
     { name: "🚀 节点选择", type: "select", proxies: ["🇯🇵 日本优选", "🇭🇰 香港优选", "DIRECT"], "include-all": true },
     { name: "🇯🇵 日本优选", type: "select", filter: "(?i)JP|日本|Japan", url: "https://www.apple.com/library/test/success.html", interval: 300, tolerance: 50, "include-all": true },
@@ -80,7 +94,7 @@ function main(config) {
     { name: "🐟 漏网之鱼", type: "select", proxies: ["🚀 节点选择", "DIRECT"] }
   ];
 
-  // --- 6. 规则集配置 (Rule Providers) ---
+  // --- 6. 规则集 ---
   config["rule-providers"] = {
     // 广告拦截
     reject: { type: "http", behavior: "domain", interval: 86400, url: "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/reject.txt", path: "./ruleset/reject.yaml" },
@@ -119,7 +133,7 @@ function main(config) {
 
     // 私有专用域名
     private: { type: "http", behavior: "domain", interval: 86400, url: "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/private.txt", path: "./ruleset/private.yaml" },
-    // 在“白名单模式”中被用来识别并分流那些明显不属于中国的国外网站
+    // 不属于中国的国外网站
     "tld-not-cn": { type: "http", behavior: "domain", interval: 86400, url: "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/tld-not-cn.txt", path: "./ruleset/tld-not-cn.yaml" },
     // 中国大陆 IP 段
     cncidr: { type: "http", behavior: "ipcidr", interval: 86400, url: "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/cncidr.txt", path: "./ruleset/cncidr.yaml" },
@@ -127,17 +141,7 @@ function main(config) {
     lancidr: { type: "http", behavior: "ipcidr", interval: 86400, url: "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/lancidr.txt", path: "./ruleset/lancidr.yaml" }
   };
 
-    // --- 7. GeoX 数据库与底层数据格式配置 ---
-  config["geodata-mode"] = true; // 开启高阶 geodata 模式（取代旧版 mmdb 单一模式）
-  config["geox-url"] = {
-    "geoip": "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat",
-    "geosite": "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat",
-    "mmdb": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb",
-    "asn": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb"
-  };  
-
-
-  // --- 8. 路由规则 (白名单模式) --- 优先级 DOMAIN/DOMAIN-SUFFIX GEOSITE IP-ASN RULE-SET GEOIP   IPASN和GEOIP必须加no-resolve否则可能DNS泄露
+  // --- 7. 路由规则 --- (优先级 DOMAIN/DOMAIN-SUFFIX,GEOSITE,IP-ASN,RULE-SET,GEOIP。IPASN 和 GEOIP 必须加 no-resolve 否则可能DNS泄露)
   config["rules"] = [
     // 广告拦截
     "GEOSITE,category-ads-all,🚫 广告拦截",
@@ -156,7 +160,7 @@ function main(config) {
 
     // 必须代理  
     "RULE-SET,github,🚀 节点选择",
-    "RULE-SET,telegram,🚀 节点选择",
+    "RULE-SET,telegram,🚀 节点选择",  
     "RULE-SET,google,🚀 节点选择",
     "GEOSITE,google,🚀 节点选择",
 
@@ -182,24 +186,24 @@ function main(config) {
     "RULE-SET,icloud,☁️ iCloud",
     "RULE-SET,apple,🍎 苹果服务",
     "GEOSITE,apple-cn,🍎 苹果服务",
-    "RULE-SET,microsoft,🪟 微软服务",  //部分与Github Bing 冲突，放下面
-    "DOMAIN-SUFFIX,speedtest.net,🚀 Speedtest", // 测速流量分流  
+    "RULE-SET,microsoft,🪟 微软服务",            // 部分与 Github Bing 冲突，放下面
+    "DOMAIN-SUFFIX,speedtest.net,🚀 Speedtest", // Speedtest 分流  
 
     // 国内网站直连
-    "GEOSITE,cn,DIRECT",  // 中国大陆域名一律直连
-    "GEOIP,CN,DIRECT,no-resolve",  // 中国 IP 
-    "RULE-SET,cncidr,DIRECT,no-resolve",  // 中国大陆 IP 直连
+    "GEOSITE,cn,DIRECT",                        // 中国大陆域名
+    "GEOIP,CN,DIRECT,no-resolve",               // 中国 IP 
+    "RULE-SET,cncidr,DIRECT,no-resolve",        // 中国 IP
     "RULE-SET,direct,DIRECT",
       
     // 代理
     "GEOSITE,geolocation-!cn,🚀 节点选择",
     "RULE-SET,proxy,🚀 节点选择",
     "RULE-SET,gfw,🚀 节点选择",
-    "RULE-SET,tld-not-cn,🚀 节点选择",  // 拦截非 .cn 域名进入代理层  
+    "RULE-SET,tld-not-cn,🚀 节点选择",   
 
-    // 不在白名单内的强制代理
-    "MATCH,🐟 漏网之鱼"    // 兜底规则：不符合上述所有条件的全部走代理
+    // 兜底代理
+    "MATCH,🐟 漏网之鱼"    
   ];
  
-  return config;  // 返回修改后的配置，激活引擎
+  return config;  
 }
