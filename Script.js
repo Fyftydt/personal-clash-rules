@@ -20,7 +20,7 @@ function main(config) {
       // Geo 相关设置
   config["geodata-mode"] = true;          // Geodata 模式
   config["geo-auto-update"] = true;       // 自动更新
-  config["geo-update-interval"] = 24;     // 24小时更新一次
+  config["geo-update-interval"] = 24;     // 更新时间，单位为小时
   config["geodata-loader"] = "standard";
   config["geox-url"] = {
     "geoip": "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat",
@@ -40,9 +40,9 @@ function main(config) {
     "gso": true,                              // 启用通用分段卸载，仅支持 Linux
     "gso-max-size": 65536,                    // 数据块的最大长度，仅支持 Linux
     "dns-hijack": ["any:53", "tcp://any:53"], // 劫持 UDP 和 TCP 的 53 端口 DNS
-    "mtu": 1500,                              // mtu 设置，通用1500
+    "mtu": 1500,                              // MTU 设置，通用 1500
     "endpoint-independent-nat": true,         // 全锥形 NAT 
-    "udp-timeout": 300,                       // UDP 超时300s
+    "udp-timeout": 300,                       // UDP 超时，单位为秒
     "strict-route": true,                     // 路由逻辑
   };
 
@@ -141,7 +141,7 @@ function main(config) {
     lancidr: { type: "http", behavior: "ipcidr", interval: 86400, url: "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/lancidr.txt", path: "./ruleset/lancidr.yaml" }
   };
 
-  // --- 7. 路由规则 --- (优先级 DOMAIN/DOMAIN-SUFFIX,GEOSITE,IP-ASN,RULE-SET,GEOIP。IPASN 和 GEOIP 必须加 no-resolve 否则可能DNS泄露)
+  // --- 7. 路由规则 --- (优先级 DOMAIN/DOMAIN-SUFFIX,GEOSITE,IP-ASN,RULE-SET,GEOIP。IPASN 和 GEOIP 必须加 no-resolve 防止 DNS 泄露)
   config["rules"] = [
     // 广告拦截
     "GEOSITE,category-ads-all,🚫 广告拦截",
@@ -186,8 +186,8 @@ function main(config) {
     "RULE-SET,icloud,☁️ iCloud",
     "RULE-SET,apple,🍎 苹果服务",
     "GEOSITE,apple-cn,🍎 苹果服务",
-    "RULE-SET,microsoft,🪟 微软服务",            // 部分与 Github Bing 冲突，放下面
-    "DOMAIN-SUFFIX,speedtest.net,🚀 Speedtest", // Speedtest 分流  
+    "RULE-SET,microsoft,🪟 微软服务",   // 部分与 Github Bing 冲突，放下面
+    "DOMAIN-SUFFIX,speedtest.net,🚀 Speedtest",
 
     // 国内网站直连
     "GEOSITE,cn,DIRECT",                        // 中国大陆域名
