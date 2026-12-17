@@ -4,5 +4,3 @@ payload:
   - PROCESS-NAME,WeChatStore.exe
   - PROCESS-NAME,WeChatWeb.exe
   - PROCESS-NAME,WeChat.exe
-  - PROCESS-NAME,kazumi.exe
-  - PROCESS-NAME,Kazumi
