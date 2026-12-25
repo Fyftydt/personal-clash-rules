@@ -91,7 +91,8 @@ function main(config) {
 
     // 基础策略
     { name: "🚫 广告拦截", type: "select", proxies: ["REJECT", "DIRECT"] },
-    { name: "🐟 漏网之鱼", type: "select", proxies: ["🚀 节点选择", "DIRECT"] }
+    { name: "🐟 漏网之鱼", type: "select", proxies: ["🚀 节点选择", "DIRECT"] },
+    { name: "🚀 节点选择", type: "select", proxies: ["🇯🇵 日本优选", "🇭🇰 香港优选", "DIRECT"], use: ["HomeExit"], "include-all": true }
   ];
 
   // --- 6. 规则集 ---
