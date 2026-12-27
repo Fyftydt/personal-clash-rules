@@ -72,6 +72,7 @@ function main(config) {
   // --- 5. 策略组 ---
   config["proxy-groups"] = [
     { name: "🚀 节点选择", type: "select", proxies: ["🇯🇵 日本优选", "🇭🇰 香港优选", "DIRECT"], "include-all": true },
+    { name: "🏠 家宽中转", type: "select", proxies: ["🇯🇵 日本优选", "🇭🇰 香港优选"], "include-all": true },
     { name: "🇯🇵 日本优选", type: "select", filter: "(?i)🇯🇵|JP|日本|Japan", url: "https://www.apple.com/library/test/success.html", interval: 300, tolerance: 50, "include-all": true },
     { name: "🇭🇰 香港优选", type: "select", filter: "(?i)🇭🇰|HK|香港|HongKong|Hong Kong", url: "https://www.apple.com/library/test/success.html", interval: 300, tolerance: 50, "include-all": true },
 
