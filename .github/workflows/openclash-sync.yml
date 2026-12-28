@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'Script.js'
+      - '.github/workflows/openclash-sync.yml'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -57,6 +59,10 @@ jobs:
           const config = JSON.parse(vm.runInNewContext(js + '\n;JSON.stringify(main({}))',
             Object.create(null), { filename: 'Script.js', timeout: 3000,
               contextCodeGeneration: { strings: false, wasm: false } }));
+          // 移除自定义 GLOBAL，由 Mihomo 自动生成并保持策略组顺序
+          if (Array.isArray(config['proxy-groups'])) {
+            config['proxy-groups'] = config['proxy-groups'].filter(g => g.name !== 'GLOBAL');
+          }
           const groups = config['proxy-groups'], sets = config['rule-providers'], rules = config.rules;
           assert(Array.isArray(groups) && groups.length, '缺少策略组');
           assert(sets && typeof sets === 'object' && !Array.isArray(sets) && Object.keys(sets).length, '缺少规则集');
