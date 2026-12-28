@@ -1,0 +1,160 @@
+name: Sync OpenClash
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Script.js'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: openclash-sync-main
+  cancel-in-progress: false
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: 更新现有 OpenClash-Merge.conf，保留注释和 TUN
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 固定 YAML 解析器及其校验值，不改仓库依赖。
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://registry.npmjs.org/yaml/-/yaml-2.9.1.tgz -o yaml.tgz
+          echo '4ef6c54cf559b8a207b7b518378230805a1c84af239b14960e8c67c7d59de5d3  yaml.tgz' | sha256sum -c -
+          mkdir -p oc-yaml
+          tar -xzf yaml.tgz -C oc-yaml
+          cd "$GITHUB_WORKSPACE"
+
+          node <<'NODE'
+          const fs = require('node:fs');
+          const vm = require('node:vm');
+          const assert = require('node:assert/strict');
+          const { isDeepStrictEqual: equal } = require('node:util');
+          const Y = require(process.env.RUNNER_TEMP + '/oc-yaml/package');
+          const file = 'OpenClash-Merge.conf';
+          const raw = fs.readFileSync(file, 'utf8');
+          const header = raw.match(/^\uFEFF?\[YAML\][ \t]*\r?\n/);
+          assert(header, '请保留文件第一行 [YAML]');
+          const eol = header[0].endsWith('\r\n') ? '\r\n' : '\n';
+          const body = raw.slice(header[0].length).replace(/\r\n/g, '\n');
+          const doc = Y.parseDocument(body);
+          if (doc.errors.length) throw doc.errors[0];
+          assert(Y.isMap(doc.contents), '覆写配置必须是 YAML 映射');
+          const current = doc.toJS();
+
+          // 执行本仓库 main 分支的脚本，无需提供机场订阅。
+          const js = fs.readFileSync('Script.js', 'utf8');
+          const config = JSON.parse(vm.runInNewContext(js + '\n;JSON.stringify(main({}))',
+            Object.create(null), { filename: 'Script.js', timeout: 3000,
+              contextCodeGeneration: { strings: false, wasm: false } }));
+          const groups = config['proxy-groups'], sets = config['rule-providers'], rules = config.rules;
+          assert(Array.isArray(groups) && groups.length, '缺少策略组');
+          assert(sets && typeof sets === 'object' && !Array.isArray(sets) && Object.keys(sets).length, '缺少规则集');
+          assert(Array.isArray(rules) && rules.length, '缺少分流规则');
+          assert(groups.every(g => g.name) && new Set(groups.map(g => g.name)).size === groups.length,
+            '策略组缺少名称或名称重复');
+          for (const rule of rules) {
+            const [kind, id] = rule.split(',').map(x => x.trim());
+            if (kind === 'RULE-SET') assert(Object.hasOwn(sets, id), '规则集未定义：' + id);
+          }
+
+          // 原 conf 的 tun 专供路由器使用。忽略 Script.js 中的 tun。
+          assert(Y.isMap(doc.get('tun', true)), '原文件缺少 tun，停止写入');
+          const replace = new Set(['proxy-groups', 'rule-providers', 'rules']);
+          const target = {};
+          for (const [key, value] of Object.entries(config)) {
+            if (key === 'tun') { target.tun = current.tun; continue; }
+            assert(/^[a-zA-Z0-9_-]+$/.test(key) && !['__proto__','proxies','proxy-providers','secret','authentication'].includes(key),
+              '请检查顶层字段，私有节点与凭据请保留在本地：' + key);
+            target[replace.has(key) ? key + '!' : key] = value;
+          }
+          if (!Object.hasOwn(target, 'tun')) target.tun = current.tun;
+          console.log(groups.length, '个策略组，', Object.keys(sets).length, '个规则集，', rules.length, '条规则');
+          if (equal(current, target)) {
+            console.log('配置没有变化，保留原文件。');
+            process.exit(0);
+          }
+
+          // 复用旧节点和注释。删除带标题的键时，将标题保留在下一项前。
+          function update(node, value) {
+            if (node && equal(node.toJSON(), value)) return node;
+            if (Y.isMap(node) && value && typeof value === 'object' && !Array.isArray(value)) {
+              let pending = [];
+              for (const pair of [...node.items]) {
+                const key = pair.key.value;
+                if (!Object.hasOwn(value, key)) {
+                  if (pair.key.commentBefore != null) pending.push(pair.key.commentBefore);
+                  node.delete(key);
+                  continue;
+                }
+                if (pending.length) {
+                  if (pair.key.commentBefore != null) pending.push(pair.key.commentBefore);
+                  pair.key.commentBefore = pending.join('\n');
+                  pending = [];
+                }
+                pair.value = update(pair.value, value[key]);
+              }
+              // 新增的键跟随脚本中相邻的已有键，原来的标题和字段不重排。
+              let at = 0;
+              for (const [k, v] of Object.entries(value)) {
+                const pos = node.items.findIndex(p => p.key.value === k);
+                if (pos >= 0) at = pos + 1;
+                else node.items.splice(at++, 0, doc.createPair(k, v));
+              }
+              if (pending.length) node.comment = [...pending, node.comment].filter(x => x != null).join('\n');
+              return node;
+            }
+            if (Y.isSeq(node) && Array.isArray(value)) {
+              const old = node.items;
+              const named = new Map(old.filter(Y.isMap).map(item => [item.get('name'), item]));
+              node.items = value.map((v, i) => update(v?.name ? named.get(v.name) : old[i], v));
+              return node;
+            }
+            const next = doc.createNode(value);
+            for (const k of ['commentBefore', 'comment', 'spaceBefore']) {
+              if (node?.[k] != null) next[k] = node[k];
+            }
+            return next;
+          }
+          doc.contents = update(doc.contents, target);
+          let result = doc.toString({lineWidth: 0});
+          if (!body.endsWith('\n')) result = result.replace(/\n$/, '');
+          const comments = text => Array.from(new Y.Lexer().lex(text)).filter(t => t.startsWith('#'));
+          assert.deepEqual(comments(result), comments(body), '注释发生变化，取消提交');
+          assert.deepEqual(Y.parse(result), target, '转换结果与预期不一致');
+          assert(!/^\s*\[(?:General|YAML|Overwrite)\]/im.test(result), '意外的模块段');
+          fs.writeFileSync(process.env.RUNNER_TEMP + '/expected.json', JSON.stringify(target));
+          fs.writeFileSync(file, header[0] + result.replace(/\n/g, eol));
+          NODE
+
+          # OpenClash 使用 Ruby 解析 YAML，提交前再做一次兼容性检查。
+          if [[ -f "$RUNNER_TEMP/expected.json" ]]; then
+            ruby -ryaml -rjson <<'RUBY'
+          body = File.read('OpenClash-Merge.conf').lines.drop(1).join
+          expected = JSON.parse(File.read(ENV.fetch('RUNNER_TEMP') + '/expected.json'))
+          abort 'Ruby YAML 校验失败' unless YAML.safe_load(body) == expected
+          RUBY
+          fi
+
+      - name: 仅提交实际变化的 OpenClash-Merge.conf
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- OpenClash-Merge.conf; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Sync OpenClash-Merge.conf from Script.js" -- OpenClash-Merge.conf
+          gh auth setup-git --hostname github.com
+          git push origin HEAD:main
