@@ -1,0 +1,129 @@
+name: Sync reject_website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/reject-website-sync.yml'
+      - 'reject_website.yaml'
+  schedule:
+    - cron: '17 20 * * *'  # UTC+8 每天 04:17
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: reject-website-sync-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: 下载并校验不翻车 A 级清单，保留自定义规则
+        shell: bash
+        env:
+          SOURCE: https://bufanche.com/downloads/privacy-blocklist/dnsmasq-A.conf
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/dnsmasq-A.conf"
+          curl --fail --silent --show-error --location --proto '=https' \
+            --retry 3 --connect-timeout 10 --max-time 40 --max-filesize 2097152 \
+            --output "$src" "$SOURCE"
+
+          ruby -ryaml -rset - "$src" <<'RUBY'
+          source = File.read(ARGV.fetch(0), encoding: 'bom|utf-8')
+          domains = []
+          label = /[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?/
+          source.each_line.with_index(1) do |line, n|
+            entry = line.strip
+            next if entry.empty? || entry.start_with?('#')
+            # address=/example.com/ 匹配本域及子域。拒绝非屏蔽指令或带重定向地址的条目。
+            match = entry.match(%r{\Aaddress\s*=\s*/([^/]+)/\s*(?:#.*)?\z})
+            abort "第 #{n} 行不是预期的 dnsmasq 屏蔽规则" unless match
+            host = match[1].downcase.delete_suffix('.')
+            unless host.bytesize <= 253 && host.match?(/\A(?:#{label}\.)+#{label}\z/) &&
+                   host.split('.').last.match?(/[a-z]/)
+              abort "源文件第 #{n} 行不是合法域名，保留旧规则"
+            end
+            domains << host
+          end
+          # 源文件的首行通常会声明条数，可检测不完整的响应。
+          count = source.lines.first.to_s[/^\s*#.*?(\d+)\s*条/, 1]
+          abort '源文件条数与声明不符' if count && count.to_i != domains.size
+          domains = domains.uniq.sort
+          abort '域名不足 100 条，请核实上游清单' if domains.size < 100
+
+          path = 'reject_website.yaml'
+          raw = File.read(path, encoding: 'utf-8')
+          eol = raw.include?("\r\n") ? "\r\n" : "\n"
+          lines = raw.lines
+          start = lines.each_index.select { |i| lines[i].strip == '# 自动更新' }
+          stop = lines.each_index.select { |i| lines[i].strip == '# 自动更新结束' }
+          abort '须保留唯一的 # 自动更新 标记' unless start.size == 1
+          from = start.first
+          if stop.empty?
+            abort '首次运行时 # 自动更新 下方应为空，请检查是否缺少结束标记' unless lines.drop(from + 1).join.strip.empty?
+            tail = ''
+          else
+            abort '自动更新结束标记重复或顺序错误' unless stop.size == 1 && stop.first > from
+            tail = lines.drop(stop.first + 1).join
+          end
+          head = lines.take(from + 1).join.chomp + eol
+          abort '请保留 # 自定义 区域' unless head.lines.any? { |s| s.strip == '# 自定义' }
+
+          def payload(text)
+            doc = YAML.safe_load(text)
+            abort '必须保留 payload 列表' unless doc.is_a?(Hash) && doc.keys == ['payload']
+            rules = doc['payload'].nil? ? [] : doc['payload']
+            abort '规则必须为字符串列表' unless rules.is_a?(Array) && rules.all?(String)
+            rules
+          end
+
+          # 仅跳过手写 DOMAIN-SUFFIX 已覆盖的域名。DOMAIN 不能覆盖子域。
+          manual = payload(head + tail)
+          suffix = Set.new
+          manual.each do |rule|
+            type, name = rule.split(',', 2).map(&:strip)
+            next unless name
+            suffix.add(name.downcase) if type == 'DOMAIN-SUFFIX'
+          end
+          generated = domains.reject do |host|
+            labels = host.split('.')
+            labels.each_index.any? { |i| suffix.include?(labels.drop(i).join('.')) }
+          end.map { |host| "DOMAIN-SUFFIX,#{host}" }
+
+          block = ["  # 来源：#{ENV.fetch('SOURCE')}",
+                   '  # 不翻车 A 级清单，含 HaGeZi native tracker (GPL-3.0) 条目。']
+          block.concat(generated.map { |rule| "  - #{rule}" })
+          block << '  # 自动更新结束'
+          result = head + block.join(eol) + eol + tail
+          rules = payload(result)
+          abort '生成结果校验失败' unless !rules.empty? && rules.sort == (manual + generated).sort
+          puts "源域名 #{domains.size}，自动规则 #{generated.size}，手动规则 #{manual.size}"
+          File.write(path, result) unless result == raw
+          RUBY
+
+      - name: 仅在规则有变化时提交
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- reject_website.yaml; then
+            echo '规则无变化，跳过提交。'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Sync reject_website.yaml from bufanche dnsmasq-A' -- reject_website.yaml
+          gh auth setup-git --hostname github.com
+          git push origin HEAD:main
